@@ -193,7 +193,7 @@ function MyUI:CreateWindow()
         TextColor3 = C.Sub, TextXAlignment = Enum.TextXAlignment.Left, Text = "auto farm | auto sell", ZIndex = 3 }, bar)
 
     -- ป้ายสถานะบนหัว
-    local pill = new("Frame", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -86, 0.5, 0), Size = UDim2.fromOffset(0, 24), AutomaticSize = Enum.AutomaticSize.X,
+    local pill = new("Frame", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -14, 0.5, 0), Size = UDim2.fromOffset(0, 24), AutomaticSize = Enum.AutomaticSize.X,
         BackgroundColor3 = C.Card, ZIndex = 3 }, bar)
     corner(pill, 12)
     local pillStroke = stroke(pill, C.Line, 1, 0)
@@ -215,27 +215,6 @@ function MyUI:CreateWindow()
         return b
     end
 
-    -- ลากหน้าต่าง
-    -- ที่จับลาก: ปุ่มใสคลุมแถบหัวทั้งแถบ (มือถือจับได้แน่นอน) ปุ่ม - / X อยู่ชั้นบนกว่า
-    local grip = new("TextButton", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "", AutoButtonColor = false, ZIndex = 5 }, bar)
-    local dragging, dragStart, startPos = false, nil, nil
-    track(grip.InputBegan:Connect(function(i)
-        if isPress(i) then
-            dragging, dragStart, startPos = true, i.Position, holder.Position
-            local c
-            c = i.Changed:Connect(function()
-                if i.UserInputState == Enum.UserInputState.End then dragging = false if c then c:Disconnect() end end
-            end)
-        end
-    end))
-    track(UserInputService.InputChanged:Connect(function(i)
-        if dragging and isMove(i) then
-            local d = i.Position - dragStart
-            holder.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
-        end
-    end))
-    track(UserInputService.InputEnded:Connect(function(i) if isPress(i) then dragging = false end end))
-
     -- ตัวหน้าต่าง: แถบแท็บซ้าย + หน้า
     local body = new("Frame", { Position = UDim2.fromOffset(0, TOP), Size = UDim2.new(1, 0, 1, -TOP), BackgroundTransparency = 1, ZIndex = 1 }, win)
     local side = new("Frame", { Size = UDim2.new(0, SIDE, 1, 0), BackgroundColor3 = C.Side, BorderSizePixel = 0, ZIndex = 2 }, body)
@@ -248,8 +227,31 @@ function MyUI:CreateWindow()
     corner(indicator, 2)
     grad(indicator, C.Acc, C.Acc2, 90)
     new("TextLabel", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 14, 1, -10), Size = UDim2.new(1, -20, 0, 14), BackgroundTransparency = 1,
-        Font = F, TextSize = 10, TextColor3 = C.Sub, TextXAlignment = Enum.TextXAlignment.Left, Text = "RightCtrl = ซ่อน/แสดง", ZIndex = 3 }, side)
+        Font = F, TextSize = 10, TextColor3 = C.Sub, TextXAlignment = Enum.TextXAlignment.Left, Text = "แตะปุ่มลอย = ซ่อน/แสดง", ZIndex = 3 }, side)
     local pages = new("Frame", { Position = UDim2.fromOffset(SIDE + 10, 10), Size = UDim2.new(1, -SIDE - 18, 1, -18), BackgroundTransparency = 1, ZIndex = 2 }, body)
+
+
+    -- ปุ่มลอย (โลโก้) : แตะ = เปิด/ปิดหน้าต่าง, ลาก = ย้ายปุ่ม
+    local LOGO_ID = 83940279106215
+    local fabHolder = new("Frame", { Size = UDim2.fromOffset(58, 58), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0, 70, 0.5, 0), BackgroundTransparency = 1, ZIndex = 20 }, gui)
+    local fabScale = new("UIScale", {}, fabHolder)
+    local fabGlow = glowImg(fabHolder, C.Acc, 0.55, 40, 19)
+    local fab = new("ImageButton", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = C.Bg, AutoButtonColor = false, Image = "", ZIndex = 21 }, fabHolder)
+    corner(fab, 999)
+    local fabStroke = stroke(fab, Color3.new(1, 1, 1), 2, 0)
+    local fabGrad = new("UIGradient", { Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, C.Acc), ColorSequenceKeypoint.new(0.5, C.Dark), ColorSequenceKeypoint.new(1, C.Acc2) }) }, fabStroke)
+    local logoImg = new("ImageLabel", { Size = UDim2.new(1, -8, 1, -8), Position = UDim2.fromOffset(4, 4), BackgroundTransparency = 1,
+        Image = "rbxassetid://" .. LOGO_ID, ScaleType = Enum.ScaleType.Crop, ZIndex = 22 }, fab)
+    corner(logoImg, 999)
+    -- ถ้าเลขนี้เป็น Decal (ไม่ใช่ Image) รูปจะไม่ขึ้น -> ใช้รูปย่อของ asset แทน
+    task.delay(4, function()
+        pcall(function()
+            if logoImg.Parent and not logoImg.IsLoaded then
+                logoImg.Image = "rbxthumb://type=Asset&id=" .. LOGO_ID .. "&w=150&h=150"
+            end
+        end)
+    end)
 
     -- แจ้งเตือน (มุมขวาล่าง)
     local toastHolder = new("Frame", { Size = UDim2.new(0, 300, 1, -28), AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -14, 1, -14), BackgroundTransparency = 1 }, gui)
@@ -271,28 +273,41 @@ function MyUI:CreateWindow()
             task.delay(0.22, function() if not visible then holder.Visible = false scale.Scale = baseScale end end)
         end
     end
-    local collapseBtn
-    collapseBtn = barButton("-", -46, function()
-        collapsed = not collapsed
-        if not collapsed then body.Visible = true end
-        tw(holder, 0.4, { Size = UDim2.fromOffset(W, collapsed and TOP or H) })
-        collapseBtn.Text = collapsed and "+" or "-"
-        if collapsed then task.delay(0.4, function() if collapsed then body.Visible = false end end) end
-    end)
-    barButton("X", -10, function()
-        closing = true
-        tw(scale, 0.25, { Scale = baseScale * 0.85 }, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
-        task.delay(0.25, function() if _G.MyProspectingCleanup then _G.MyProspectingCleanup() end end)
-    end)
-    track(UserInputService.InputBegan:Connect(function(i, gp)
-        if not gp and i.KeyCode == TOGGLE_KEY then setVisible(not visible) end
+
+    -- ปุ่มลอย: แตะ = เปิด/ปิด, ลาก = ย้าย
+    local fabDown, fabMoved, fabStart, fabOrigin = false, false, nil, nil
+    track(fab.InputBegan:Connect(function(i)
+        if isPress(i) then
+            fabDown, fabMoved, fabStart, fabOrigin = true, false, i.Position, fabHolder.Position
+            tw(fabScale, 0.12, { Scale = 0.9 })
+        end
     end))
+    track(UserInputService.InputChanged:Connect(function(i)
+        if fabDown and isMove(i) then
+            local d = i.Position - fabStart
+            if d.Magnitude > 8 then fabMoved = true end
+            if fabMoved then
+                fabHolder.Position = UDim2.new(fabOrigin.X.Scale, fabOrigin.X.Offset + d.X, fabOrigin.Y.Scale, fabOrigin.Y.Offset + d.Y)
+            end
+        end
+    end))
+    track(UserInputService.InputEnded:Connect(function(i)
+        if fabDown and isPress(i) then
+            fabDown = false
+            tw(fabScale, 0.3, { Scale = 1 }, Enum.EasingStyle.Back)
+            if not fabMoved then setVisible(not visible) end
+        end
+    end))
+    track(fab.MouseEnter:Connect(function() if not fabDown then tw(fabScale, 0.2, { Scale = 1.08 }) end end))
+    track(fab.MouseLeave:Connect(function() if not fabDown then tw(fabScale, 0.2, { Scale = 1 }) end end))
 
     -- อนิเมชั่นต่อเนื่อง: ขอบหมุน แสงเรืองเต้น จุดสถานะกระพริบ
     local t0 = os.clock()
     track(RunService.Heartbeat:Connect(function()
-        if not holder.Visible then return end
         local t = os.clock() - t0
+        fabGrad.Rotation = (t * 90) % 360
+        fabGlow.ImageTransparency = (visible and 0.45 or 0.65) + math.sin(t * 2.2) * 0.12
+        if not holder.Visible then return end
         strokeGrad.Rotation = (t * 50) % 360
         glow.ImageTransparency = 0.8 + math.sin(t * 1.8) * 0.07
         if pillMode ~= "off" then
