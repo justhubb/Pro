@@ -45,7 +45,7 @@ end
 local State = {
     AutoFarm = false,
     WalkSpeed = 30, -- วิ่งฟาม (เซิร์ฟเวอร์ยอม 22 ถ้าโดนดึงกลับจะลดเอง)
-    FarmMove = "วิ่งฟาม", -- "วิ่งฟาม" หรือ "วาปฟาม"
+    FarmMove = "วาป", -- ไปจุดขุด/ร่อน: "วาป" หรือ "วิ่ง"
     Zone = "จุดของเรา (ค่าเริ่มต้น)",
     ZoneVer = 0,
     AutoSell = false,
@@ -54,13 +54,15 @@ local State = {
     AutoRejoin = true, -- หลุดแล้วเข้าเกมใหม่เอง
     NoRender = false, -- ปิดภาพ 3D ประหยัดเครื่อง (รันเบื้องหลังนาน ๆ)
     NoAnim = true, -- ปิดอนิเมชั่นตัวละคร (ลดแลค)
+    CustomDig = "", -- จุดขุดที่บันทึกเอง "x,y,z" ("" = ไม่มี)
+    CustomPan = "", -- จุดร่อนที่บันทึกเอง
 }
 _G.MyProspectingState = State
 
 -- เซฟ/โหลดค่า (หลุดแล้วเข้าใหม่ จะฟาร์มต่อจากเดิม)
 local HttpService = game:GetService("HttpService")
 local SAVE_FILE = "ProspectingHub_Settings.json"
-local SAVE_KEYS = { "AutoFarm", "WalkSpeed", "FarmMove", "Zone", "AutoSell", "AutoLockKept", "KeepRarity", "AutoRejoin", "NoRender", "NoAnim" }
+local SAVE_KEYS = { "AutoFarm", "WalkSpeed", "FarmMove", "Zone", "AutoSell", "AutoLockKept", "KeepRarity", "AutoRejoin", "NoRender", "NoAnim", "CustomDig", "CustomPan" }
 local function saveState()
     if not writefile then return end
     local data = {}
@@ -75,6 +77,8 @@ pcall(function()
         end
     end
 end)
+
+if State.FarmMove ~= "วิ่ง" then State.FarmMove = "วาป" end
 
 local function shortNum(n)
     local v = tonumber(n) or 0
@@ -379,14 +383,10 @@ function MyUI:CreateWindow()
                 end
                 return t, d
             end
-            local function ripple(row, x, y)
-                local s = scale.Scale > 0 and scale.Scale or 1
-                local c = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset((x - row.AbsolutePosition.X) / s, (y - row.AbsolutePosition.Y) / s),
-                    Size = UDim2.fromOffset(0, 0), BackgroundColor3 = C.Acc, BackgroundTransparency = 0.55, ZIndex = 5 }, row)
-                corner(c, 999)
-                local big = row.AbsoluteSize.X / s * 2.2
-                tw(c, 0.55, { Size = UDim2.fromOffset(big, big), BackgroundTransparency = 1 })
-                task.delay(0.6, function() pcall(function() c:Destroy() end) end)
+            -- กดแล้วแถวกระพริบส้ม (ไม่สร้างของใหม่ในแถว -> แถวไม่ขยาย)
+            local function ripple(row)
+                tw(row, 0.08, { BackgroundColor3 = Color3.fromRGB(70, 40, 12) })
+                task.delay(0.1, function() tw(row, 0.35, { BackgroundColor3 = C.Card }) end)
             end
 
             local Sec = {}
@@ -414,7 +414,7 @@ function MyUI:CreateWindow()
                     tw(knob, 0.35, { Position = state and UDim2.new(1, -21, 0.5, 0) or UDim2.new(0, 3, 0.5, 0) }, Enum.EasingStyle.Back)
                 end
                 local click = new("TextButton", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "", ZIndex = 4 }, row)
-                track(click.MouseButton1Down:Connect(function(x, y) ripple(row, x, y) end))
+                track(click.MouseButton1Down:Connect(function() ripple(row) end))
                 track(click.MouseButton1Click:Connect(function()
                     state = not state
                     visual()
@@ -540,7 +540,7 @@ function MyUI:CreateWindow()
                 local chev = new("TextLabel", { Size = UDim2.fromOffset(20, 20), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -14, 0.5, 0), BackgroundTransparency = 1,
                     Font = FB, TextSize = 16, TextColor3 = C.Acc, Text = ">" }, row)
                 local click = new("TextButton", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "", ZIndex = 4 }, row)
-                track(click.MouseButton1Down:Connect(function(x, y) ripple(row, x, y) end))
+                track(click.MouseButton1Down:Connect(function() ripple(row) end))
                 track(click.MouseEnter:Connect(function() tw(chev, 0.2, { Position = UDim2.new(1, -9, 0.5, 0) }) end))
                 track(click.MouseLeave:Connect(function() tw(chev, 0.2, { Position = UDim2.new(1, -14, 0.5, 0) }) end))
                 track(click.MouseButton1Click:Connect(function() safe(cfg.Callback) end))
@@ -696,6 +696,12 @@ end
 local function inRegion(kind, spot)
     if PointToRegion then return regionHere() == kind end
     return distTo(spot) <= 3
+end
+-- อยู่ที่จุดแล้วหรือยัง: จุดที่บันทึกเอง = ยืนตรงจุด (เชื่อตามที่ผู้เล่นบันทึก) / จุดสแกน = ต้องอยู่ในโซนดิน/น้ำจริง
+local atCustom = false
+local function atSpot(kind, spot)
+    if atCustom and spot and distTo(spot) <= 3.5 then return true end
+    return inRegion(kind, spot)
 end
 
 -- ═══════════════ การเคลื่อนที่ ═══════════════
@@ -952,9 +958,9 @@ local function followPath(target, force)
             if os.clock() - lastCmd > 0.3 then hum:MoveTo(wp.Position) lastCmd = os.clock() end
             -- เช็คบล็อก: ไม่ใกล้ขึ้น 0.8 วิ -> กระโดด, 2 วิ -> คำนวณทางใหม่
             if d < bestD - 0.5 then bestD, bestT = d, os.clock()
-            elseif os.clock() - bestT > 2 then result = "stuck" break
+            elseif os.clock() - bestT > 3 then result = "stuck" break -- ติดนิ่ง 3 วิ
             elseif os.clock() - bestT > 0.8 then hum.Jump = true end
-            if os.clock() - tStart > 8 then result = "stuck" break end
+            if os.clock() - tStart > 10 then result = "stuck" break end
             task.wait()
         end
         if result ~= "ok" then break end
@@ -1000,7 +1006,7 @@ local function walkSmart(pos, force, tol)
     hum.WalkSpeed = spd
     local t0 = os.clock()
     local maxT = flatDist(hrp.Position, pos) / 8 + 40
-    local noPath, stuckHere, lastStuckPos = 0, 0, nil
+    local noPath, stuckHere, lastStuckPos, noPathSince = 0, 0, nil, nil
     local reached = false
     while os.clock() - t0 < maxT do
         if not alive() or (not force and Move.abort) then break end
@@ -1020,12 +1026,19 @@ local function walkSmart(pos, force, tol)
         local r = followPath(target, force)
         if r == "stop" then break end
         if r == "nopath" then
-            -- หาทางไม่ได้ -> วาปไปข้างหน้า 12 studs แล้วหาทางใหม่
+            -- หาทางไม่ได้นาน 3 วิ -> วาปไปข้างหน้านิดนึง แล้วหาทางใหม่
             noPath = noPath + 1
-            Dbg.pathLast = "หาทางไม่ได้ -> วาปข้ามไปข้างหน้า"
-            nudgeToward(target, noPath >= 2 and 20 or 12)
+            noPathSince = noPathSince or os.clock()
+            if os.clock() - noPathSince >= 3 then
+                Dbg.pathLast = "หาทางไม่ได้ 3 วิ -> วาปไปข้างหน้า"
+                nudgeToward(target, noPath >= 8 and 20 or 10)
+                noPathSince = nil
+            else
+                local h0 = getHum() if h0 then h0.Jump = true end
+                task.wait(0.4)
+            end
         elseif r == "stuck" then
-            noPath = 0
+            noPath, noPathSince = 0, nil
             local h = getHRP()
             if h and lastStuckPos and (h.Position - lastStuckPos).Magnitude < 4 then
                 stuckHere = stuckHere + 1
@@ -1033,11 +1046,11 @@ local function walkSmart(pos, force, tol)
                 stuckHere = 0
             end
             lastStuckPos = h and h.Position
-            -- ติด -> วาปไปข้างหน้าทางจุดหมายนิดนึง (ติดซ้ำที่เดิม วาปไกลขึ้น)
-            Dbg.pathLast = "เดินติด -> วาปไปข้างหน้า"
+            -- ติด 3 วิ -> วาปไปข้างหน้าทางจุดหมายนิดนึง แล้วเดินต่อ (ติดซ้ำที่เดิม วาปไกลขึ้น)
+            Dbg.pathLast = "ติด 3 วิ -> วาปไปข้างหน้า"
             nudgeToward(target, stuckHere >= 1 and 14 or 6)
         else
-            noPath, stuckHere = 0, 0
+            noPath, stuckHere, noPathSince = 0, 0, nil
         end
     end
     hum = getHum()
@@ -1060,6 +1073,14 @@ end
 -- ไปจุดขุด/จุดร่อน: ไกลเกิน 150 เดินแบบแผ่นรอง, ใกล้ใช้วาป CF (ก้าวละ 20 studs ทุก 0.15 วิ)
 local function moveTo(pos)
     if distTo(pos) <= ARRIVE then return true end
+    -- โหมดวิ่ง: เดินไปจุดขุด/จุดร่อนทุกครั้ง (ติด 3 วิ วาปออกนิดนึง) เหลือนิดเดียวค่อยขยับเข้าจุด
+    if State.FarmMove == "วิ่ง" then
+        zoneTravel(pos, false, 3)
+        if distTo(pos) <= ARRIVE + 1 then return true end
+        if not farming() or Move.abort then return false end
+        if distTo(pos) <= 10 then return stepTP(pos) end
+        return false
+    end
     if distTo(pos) > 60 then -- ไกล: เดินหาทางไปเอง
         zoneTravel(pos, false, 6)
         if distTo(pos) <= ARRIVE then return true end
@@ -1194,9 +1215,23 @@ local function zoneCenter(zone)
     return KNOWN_DEPOSIT_POS[zone] or (DIG_SPOT + PAN_SPOT) / 2
 end
 
-local Spots = { key = nil, dig = nil, pan = nil }
+-- ═══════════════ จุดขุด/จุดร่อนที่บันทึกเอง ═══════════════
+-- บันทึกครบทั้ง 2 จุด -> ฟาร์มที่จุดนี้เสมอ (ไม่สนโซน) ไปขายเสร็จกลับมาที่นี่
+local function v3FromStr(str)
+    local x, y, z = tostring(str or ""):match("^(%-?[%d%.]+),(%-?[%d%.]+),(%-?[%d%.]+)$")
+    if not x then return nil end
+    return Vector3.new(tonumber(x), tonumber(y), tonumber(z))
+end
+local function v3ToStr(v) return string.format("%.2f,%.2f,%.2f", v.X, v.Y, v.Z) end
+local function customSpots()
+    local d, p = v3FromStr(State.CustomDig), v3FromStr(State.CustomPan)
+    if d and p then return d, p end
+    return nil
+end
+
+local Spots = { key = nil, dig = nil, pan = nil, custom = false }
 local function invalidateSpots(reason, badPos)
-    if badPos then
+    if badPos and not Spots.custom then
         table.insert(BadSpots, badPos)
         if #BadSpots > 40 then table.remove(BadSpots, 1) end
     end
@@ -1206,6 +1241,17 @@ local function invalidateSpots(reason, badPos)
 end
 
 local function ensureSpots()
+    -- มีจุดที่บันทึกเองครบ -> ใช้จุดนั้นเลย ไม่สแกนโซน
+    local cd, cp = customSpots()
+    if cd then
+        local ck = "custom#" .. State.CustomDig .. "#" .. State.CustomPan
+        if Spots.key ~= ck then
+            Spots.key, Spots.dig, Spots.pan, Spots.custom = ck, cd, cp, true
+            Dbg.pairDist = (cd - cp).Magnitude
+        end
+        return true
+    end
+    Spots.custom = false
     local key = State.Zone .. "#" .. State.ZoneVer .. "#" .. Dbg.resets
     if Spots.key == key and Spots.dig then return true end
     local zone = State.Zone
@@ -1355,18 +1401,20 @@ local function bagInfo()
         local a = parseUsed(lbl.Text, cap)
         if a then
             if lbl.Text ~= Bag.lText then Bag.lText, Bag.lChanged = lbl.Text, now end
-            -- ใช้ตัวเลขเกมเฉพาะตอนมันอัปเดตตามจริง (ของเข้า/ออกแล้วตัวเลขเกมเปลี่ยนด้วย)
-            if Bag.lChanged >= Bag.ownChanged - 8 or now - Bag.ownChanged < 8 then
+            -- ใช้ตัวเลขเกมเฉพาะตอนมันอัปเดตตามจริง และต้องใกล้กับที่นับเอง (กันไปเจอเลขอื่นที่ไม่ใช่กระเป๋า)
+            if math.abs(a - own) <= 15 and (Bag.lChanged >= Bag.ownChanged - 8 or now - Bag.ownChanged < 8) then
                 used, src = a, "จากเกม"
             end
         end
     end
-    local margin = math.max(5, Dbg.maxGain + 2)
+    local margin = math.clamp(Dbg.maxGain + 2, 5, 25) -- เผื่อที่ว่างพอร่อนอีกรอบ (ไม่เกิน 25 ช่อง)
     return used, cap, margin, src
 end
+-- เต็มจริงเท่านั้นถึงขาย: ใช้ช่องถึงเกณฑ์ หรือเกมล็อกกระเป๋า (และของต้องเยอะจริง)
 local function bagFull()
     local used, cap, margin = bagInfo()
-    return LocalPlayer:GetAttribute("BackpackLocked") == true or used >= cap - margin
+    if used >= cap - margin then return true end
+    return LocalPlayer:GetAttribute("BackpackLocked") == true and used >= cap * 0.9
 end
 
 -- ล็อกแร่ทันทีที่ได้มา (ต่อครั้งเดียวต่อกระเป๋า)
@@ -1460,8 +1508,10 @@ local function sellRoutine()
         notify("ขาย", "ไม่พบรีโมตขายของเกม")
         return
     end
+    local why = Sell.request and "กดขายตอนนี้" or (Dbg.sellWhy or "-")
     Sell.busy, Sell.request = true, false
     Dbg.phase = "ขาย"
+    Dbg.lastSellWhy = why
     local ok, err = pcall(function()
         lockKept()
         task.wait(0.15)
@@ -1507,7 +1557,7 @@ local function sellRoutine()
         if earned > 0 or soldN > 0 then
             Dbg.sells = Dbg.sells + 1
             Dbg.soldMoney = Dbg.soldMoney + math.max(0, earned)
-            Dbg.lastSell = string.format("ขายแล้ว %d ชิ้น +$%s (%s)", soldN, shortNum(earned), os.date("%H:%M:%S"))
+            Dbg.lastSell = string.format("ขายแล้ว %d ชิ้น +$%s (%s) เพราะ: %s", soldN, shortNum(earned), os.date("%H:%M:%S"), tostring(Dbg.lastSellWhy))
             notify("ขายแล้ว", string.format("ขาย %d ชิ้น ได้ $%s", soldN, shortNum(earned)), 4)
         else
             Dbg.lastSell = "ขายไม่สำเร็จ (" .. os.date("%H:%M:%S") .. ")"
@@ -1515,7 +1565,9 @@ local function sellRoutine()
             Sell.blockUntil = os.clock() + 20
         end
         -- เปลี่ยนโซนระหว่างขาย -> ไม่กลับจุดเก่า (ลูปจะพาไปโซนใหม่เอง)
-        if back and State.ZoneVer == startVer then
+        local cdig = customSpots()
+        if cdig then back = cdig end -- มีจุดที่บันทึก -> กลับจุดขุดนั้น
+        if back and (cdig or State.ZoneVer == startVer) then
             setStatus("เดินกลับจุดฟาร์ม")
             zoneTravel(back, true, 6)
         end
@@ -1525,7 +1577,12 @@ local function sellRoutine()
 end
 
 local function autoSellNeeded()
-    return State.AutoSell and os.clock() >= Sell.blockUntil and bagFull() and sellableCount() > 0
+    if not State.AutoSell or os.clock() < Sell.blockUntil then return false end
+    if not bagFull() then return false end -- ยังไม่เต็ม -> ไม่ขาย ฟาร์มต่อ
+    if sellableCount() == 0 then return false end
+    local used, cap = bagInfo()
+    Dbg.sellWhy = string.format("กระเป๋าเต็ม %d/%d", used, cap)
+    return true
 end
 
 -- ═══════════════ ฟาร์ม (เครื่องสถานะ: ร่อนอยู่ / ขาย / ร่อน / ขุด) ═══════════════
@@ -1547,18 +1604,19 @@ local function doShake(char)
         Dbg.pans = Dbg.pans + 1
         Dbg.full = false
         local gain = countBag() - before
-        if gain > Dbg.maxGain then Dbg.maxGain = gain end
+        -- กันค่าเพี้ยน (กระเป๋าโหลดใหม่ทำให้นับกระโดด) -> นับเฉพาะ 1-30 ชิ้นต่อรอบ
+        if gain > Dbg.maxGain and gain <= 30 then Dbg.maxGain = gain end
     end
 end
 
 local function doPan(char)
     Dbg.phase = "ไปร่อน"
-    if not inRegion("Water", Spots.pan) then
+    if not atSpot("Water", Spots.pan) then
         setStatus("ไปจุดร่อน")
         moveTo(Spots.pan)
         task.wait(0.05)
         if Move.abort or not farming() then return end -- โดนสั่งหยุด/เปลี่ยนโซน ไม่นับว่าจุดเสีย
-        if not inRegion("Water", Spots.pan) then
+        if not atSpot("Water", Spots.pan) then
             Fail.panSpot = Fail.panSpot + 1
             setStatus("ยังไม่อยู่ในน้ำ (" .. Fail.panSpot .. "/3)")
             if Fail.panSpot >= 3 then Fail.panSpot = 0 invalidateSpots("จุดร่อนไม่ใช่น้ำ", Spots.pan) end
@@ -1582,13 +1640,13 @@ end
 local function doDig(pan, stats, cap)
     Dbg.phase = "ขุด"
     -- กันขุดในน้ำ: ต้องยืนในโซนดินจริงเท่านั้น
-    if not inRegion("Deposit", Spots.dig) then
+    if not atSpot("Deposit", Spots.dig) then
         pcall(function() Remote.Toggle:FireServer(false) end)
         setStatus("ไปจุดขุด")
         moveTo(Spots.dig)
         task.wait(0.05)
         if Move.abort or not farming() then return end -- โดนสั่งหยุด/เปลี่ยนโซน ไม่นับว่าจุดเสีย
-        if not inRegion("Deposit", Spots.dig) then
+        if not atSpot("Deposit", Spots.dig) then
             Fail.digSpot = Fail.digSpot + 1
             setStatus("ยังไม่อยู่บนดิน (" .. Fail.digSpot .. "/3)")
             if Fail.digSpot >= 3 then Fail.digSpot = 0 invalidateSpots("จุดขุดไม่ใช่ดิน", Spots.dig) end
@@ -1691,6 +1749,7 @@ local function farmStep()
     end
 
     if not ensureSpots() then task.wait(0.3) return end
+    atCustom = Spots.custom
 
     -- 3) กระทะเต็ม -> ร่อน / 4) ยังไม่เต็ม -> ขุด
     if fill >= cap or Dbg.full then
@@ -1969,7 +2028,11 @@ local zoneDrop = secFarm:Dropdown({ Title = "โซนฟาร์ม", Options 
         Dbg.pairDist, Dbg.pathLast = 0, "-"
         Move.speedCut = false
         Move.abort = true
-        notify("โซนฟาร์ม", State.AutoFarm and ("ไปฟาร์มที่ " .. v) or ("ตั้งเป็น " .. v))
+        if customSpots() then
+            notify("โซนฟาร์ม", "ตั้งเป็น " .. v .. " แต่ตอนนี้ใช้จุดที่บันทึกอยู่ (ลบจุดก่อนถ้าจะใช้โซน)", 5)
+        else
+            notify("โซนฟาร์ม", State.AutoFarm and ("ไปฟาร์มที่ " .. v) or ("ตั้งเป็น " .. v))
+        end
     end })
 do
     local lastLv = myLevel()
@@ -1981,12 +2044,58 @@ do
     end)
     onCleanup(function() lvConn:Disconnect() end)
 end
+secFarm:Dropdown({ Title = "ไปจุดขุด/ร่อน", Options = { "วาป", "วิ่ง" }, Default = State.FarmMove,
+    Callback = function(v)
+        State.FarmMove = v
+        saveState()
+        notify("ไปจุดขุด/ร่อน", v == "วิ่ง" and "วิ่งไป (ติด 3 วิ วาปออกนิดนึง)" or "วาปไป")
+    end })
 secFarm:Toggle({ Title = "ปิดอนิเมชั่น", Desc = "ลดแลค", Value = State.NoAnim,
     Callback = function(v)
         State.NoAnim = v
         saveState()
         if v then task.spawn(hookAnim, LocalPlayer.Character) end
     end })
+
+-- จุดของเรา: ไปยืนแล้วกดบันทึก
+local secMy = tabFarm:Section({ Title = "จุดของเรา" })
+local myPara = secMy:Paragraph({ Title = "จุดที่บันทึก", Desc = "-" })
+addUpdater(function()
+    local d, p = v3FromStr(State.CustomDig), v3FromStr(State.CustomPan)
+    local function f(v) return v and string.format("%.0f, %.0f, %.0f", v.X, v.Y, v.Z) or "ยังไม่บันทึก" end
+    myPara.SetDesc(string.format("ขุด: %s\nร่อน: %s\n%s", f(d), f(p),
+        (d and p) and "ใช้จุดนี้อยู่ (ไม่สนโซน)" or "ยังไม่ครบ -> ใช้จุดของโซน"))
+end, 0.5)
+local function resetForCustom()
+    Spots.key, Spots.dig, Spots.pan = nil, nil, nil
+    Fail.dig, Fail.digSpot, Fail.pan, Fail.panSpot = 0, 0, 0, 0
+    Dbg.full, Dbg.readyAt = false, 0
+    Move.abort = true
+end
+secMy:Button({ Title = "บันทึกจุดขุด", Desc = "ยืนตรงจุดขุดแล้วกด", Callback = function()
+    local h = getHRP()
+    if not h then notify("จุดของเรา", "ไม่เจอตัวละคร") return end
+    State.CustomDig = v3ToStr(h.Position)
+    saveState()
+    resetForCustom()
+    local r = regionHere()
+    notify("บันทึกจุดขุดแล้ว", r == "Deposit" and "จุดนี้ขุดได้" or "เตือน: จุดนี้เกมไม่นับเป็นดินขุด", 4)
+end })
+secMy:Button({ Title = "บันทึกจุดร่อน", Desc = "ยืนในน้ำตรงจุดร่อนแล้วกด", Callback = function()
+    local h = getHRP()
+    if not h then notify("จุดของเรา", "ไม่เจอตัวละคร") return end
+    State.CustomPan = v3ToStr(h.Position)
+    saveState()
+    resetForCustom()
+    local r = regionHere()
+    notify("บันทึกจุดร่อนแล้ว", r == "Water" and "จุดนี้ร่อนได้" or "เตือน: จุดนี้เกมไม่นับเป็นน้ำ", 4)
+end })
+secMy:Button({ Title = "ลบจุดที่บันทึก", Desc = "กลับไปใช้จุดของโซน", Callback = function()
+    State.CustomDig, State.CustomPan = "", ""
+    saveState()
+    resetForCustom()
+    notify("จุดของเรา", "ลบแล้ว")
+end })
 
 -- ── แท็บ: ขาย ──
 local tabSell = Window:Tab({ Title = "ขาย" })
