@@ -692,7 +692,7 @@ end
 local Dbg = {
     phase = "-", status = "พร้อมใช้งาน",
     digs = 0, ok = 0, fail = 0, failWhy = {}, ds = 0, charge = 0, cycle = 0, lastRes = "-",
-    digCD = 0.3, readyAt = 0, full = false,
+    digCD = 0.15, readyAt = 0, full = false,
     pans = 0, shakes = 0, panTime = 0, maxGain = 0,
     sells = 0, soldMoney = 0, lastSell = "ยังไม่ได้ขาย",
     resets = 0, lastReset = "-", errors = 0, pairDist = 0,
@@ -754,7 +754,11 @@ local function stepTP(pos, force, delay)
             hrp.CFrame = CFrame.new(nextPos)
         end)
         Dbg.beat, Dbg.moveT = os.clock(), os.clock()
-        task.wait(delay or (force and Move.sellDelay or Move.stepDelay)) -- ไปขาย/ย้ายโซน ช้าลงกันโดนดึงกลับ
+        if nextPos == pos then
+            task.wait() -- ก้าวสุดท้ายถึงจุดแล้ว ไม่ต้องรอดีเลย์ (ไปขุด/ร่อนต่อทันที)
+        else
+            task.wait(delay or (force and Move.sellDelay or Move.stepDelay))
+        end
         hrp = getHRP()
         if not hrp then return false end
         if (hrp.Position - nextPos).Magnitude > 8 then
@@ -1077,7 +1081,7 @@ end
 -- เดินไกล (ไปขาย / เข้าโซนฟาร์ม): หาทางเดินเอง
 local function zoneTravel(pos, force, tol)
     tol = tol or 4
-    streamAround(pos)
+    if distTo(pos) > 150 then streamAround(pos) end -- ใกล้ ๆ ไม่ต้องรอโหลดแมพ
     local h = getHRP()
     if h and flatDist(h.Position, pos) <= tol then return true end
     local ok = walkSmart(pos, force, tol)
@@ -1090,6 +1094,31 @@ local function moveTo(pos)
     if distTo(pos) <= ARRIVE then return true end
     -- โหมดวิ่ง: เดินไปจุดขุด/จุดร่อนทุกครั้ง (ติด 3 วิ วาปออกนิดนึง) เหลือนิดเดียวค่อยขยับเข้าจุด
     if State.FarmMove == "วิ่ง" then
+        -- ใกล้ (ขุด <-> ร่อน): วิ่งตรงทันที ไม่ต้องคำนวณเส้นทาง (ไวสุด)
+        if distTo(pos) <= 40 then
+            local hum, hrp = getHum(), getHRP()
+            if hum and hrp then
+                local base = hum.WalkSpeed
+                pcall(function() LocalPlayer:SetAttribute("KM_MAX_PLAYER_SPEED", math.max(origMaxSpeed, State.WalkSpeed or 30)) end)
+                hum.WalkSpeed = Move.speedCut and origMaxSpeed or (State.WalkSpeed or 30)
+                local t0, lastCmd, bestD, bestT = os.clock(), 0, math.huge, os.clock()
+                while farming() and not Move.abort and os.clock() - t0 < 4 do
+                    hrp = getHRP()
+                    if not hrp then break end
+                    local d = Vector3.new(pos.X - hrp.Position.X, 0, pos.Z - hrp.Position.Z).Magnitude
+                    if d <= 2 then break end
+                    if d < bestD - 0.3 then bestD, bestT = d, os.clock() elseif os.clock() - bestT > 0.6 then break end -- ติด -> ไปใช้หาทาง
+                    if os.clock() - lastCmd > 0.25 then hum:MoveTo(pos) lastCmd = os.clock() end
+                    Dbg.beat, Dbg.moveT = os.clock(), os.clock()
+                    task.wait()
+                end
+                hum.WalkSpeed = base
+                local h2 = getHRP()
+                if h2 then pcall(function() hum:MoveTo(h2.Position) end) end
+                if distTo(pos) <= ARRIVE + 1 then return true end
+                if not farming() or Move.abort then return false end
+            end
+        end
         zoneTravel(pos, false, 3)
         if distTo(pos) <= ARRIVE + 1 then return true end
         if not farming() or Move.abort then return false end
@@ -1405,7 +1434,7 @@ local function bagInfo()
     local now = os.clock()
     if own ~= Bag.own then Bag.own, Bag.ownChanged = own, now end
     local lbl = Bag.label
-    if (not lbl or not lbl.Parent or not parseUsed(lbl.Text, cap)) and now - Bag.lastScan > 10 then
+    if (not lbl or not lbl.Parent or not parseUsed(lbl.Text, cap)) and now - Bag.lastScan > 30 then
         Bag.lastScan = now
         Bag.label = findBagLabel(cap)
         Bag.lText, Bag.lChanged = nil, 0
@@ -1629,7 +1658,6 @@ local function doPan(char)
     if not atSpot("Water", Spots.pan) then
         setStatus("ไปจุดร่อน")
         moveTo(Spots.pan)
-        task.wait(0.05)
         if Move.abort or not farming() then return end -- โดนสั่งหยุด/เปลี่ยนโซน ไม่นับว่าจุดเสีย
         if not atSpot("Water", Spots.pan) then
             Fail.panSpot = Fail.panSpot + 1
@@ -1645,6 +1673,7 @@ local function doPan(char)
         local t0 = os.clock()
         while not char:GetAttribute("Panning") and os.clock() - t0 < 1 do task.wait() end
         Fail.pan = 0
+        if char:GetAttribute("Panning") then doShake(char) end -- เริ่มเขย่าทันที
     else
         Fail.pan = Fail.pan + 1
         if Fail.pan >= 4 then Fail.pan = 0 Dbg.full = false invalidateSpots("ร่อนไม่ติด", Spots.pan) end
@@ -1659,7 +1688,6 @@ local function doDig(pan, stats, cap)
         pcall(function() Remote.Toggle:FireServer(false) end)
         setStatus("ไปจุดขุด")
         moveTo(Spots.dig)
-        task.wait(0.05)
         if Move.abort or not farming() then return end -- โดนสั่งหยุด/เปลี่ยนโซน ไม่นับว่าจุดเสีย
         if not atSpot("Deposit", Spots.dig) then
             Fail.digSpot = Fail.digSpot + 1
@@ -1753,8 +1781,13 @@ local function farmStep()
     local cap = (stats and stats:GetAttribute("Capacity")) or 10
     local fill = pan:GetAttribute("Fill") or 0
 
-    -- 1) กำลังร่อนอยู่ -> เขย่าให้เสร็จก่อนเสมอ (ไม่ขัดตอนร่อน)
-    if char:GetAttribute("Panning") then doShake(char) return end
+    local function busyStop() return not farming() or Move.abort or char:GetAttribute("Panning") end
+
+    -- 1) กำลังร่อนอยู่ -> เขย่าให้เสร็จก่อน แล้วไปขุดต่อทันที (ไม่รอรอบใหม่)
+    if char:GetAttribute("Panning") then
+        doShake(char)
+        if busyStop() then return end
+    end
 
     -- 2) ขาย (กดขายตอนนี้ / กระเป๋าเต็ม) -> ขายให้เสร็จก่อนฟาร์มต่อ
     if Sell.request or autoSellNeeded() then
@@ -1766,11 +1799,21 @@ local function farmStep()
     if not ensureSpots() then task.wait(0.3) return end
     atCustom = Spots.custom
 
-    -- 3) กระทะเต็ม -> ร่อน / 4) ยังไม่เต็ม -> ขุด
+    -- 3) กระทะเต็ม -> ร่อน (ร่อนจบในฟังก์ชันเดียว) แล้วไปขุดต่อทันที
+    fill = pan:GetAttribute("Fill") or 0
     if fill >= cap or Dbg.full then
         doPan(char)
-    else
-        doDig(pan, stats, cap)
+        if busyStop() then return end
+        if Sell.request or autoSellNeeded() then return end
+        if (pan:GetAttribute("Fill") or 0) >= cap then return end -- ร่อนไม่สำเร็จ -> รอบหน้าลองใหม่
+    end
+
+    -- 4) ขุด -> ถ้าเต็มแล้วไปร่อนทันทีในรอบเดียวกัน
+    doDig(pan, stats, cap)
+    if not farming() or Move.abort then return end
+    if (pan:GetAttribute("Fill") or 0) >= cap or Dbg.full then
+        if Sell.request or autoSellNeeded() then return end
+        doPan(char)
     end
 end
 
@@ -1801,7 +1844,7 @@ local function runLoop(gen)
                 lastVer = State.ZoneVer
                 Spots.key, Spots.dig, Spots.pan = nil, nil, nil
                 Fail.dig, Fail.digSpot, Fail.pan, Fail.panSpot = 0, 0, 0, 0
-                Dbg.full, Dbg.readyAt, Dbg.digCD = false, 0, 0.3
+                Dbg.full, Dbg.readyAt, Dbg.digCD = false, 0, 0.15
             end
 
             local ok, err = pcall(farmStep)
@@ -2039,7 +2082,7 @@ local zoneDrop = secFarm:Dropdown({ Title = "โซนฟาร์ม", Options 
         Spots.key, Spots.dig, Spots.pan = nil, nil, nil
         table.clear(BadSpots)
         Fail.dig, Fail.digSpot, Fail.pan, Fail.panSpot = 0, 0, 0, 0
-        Dbg.full, Dbg.readyAt, Dbg.digCD = false, 0, 0.3
+        Dbg.full, Dbg.readyAt, Dbg.digCD = false, 0, 0.15
         Dbg.pairDist, Dbg.pathLast = 0, "-"
         Move.speedCut = false
         Move.abort = true
